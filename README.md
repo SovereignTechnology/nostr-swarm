@@ -206,6 +206,15 @@ Your Start9 node becomes an always-on relay peer with Tor and LAN access. To joi
 
 ### Docker
 
+Quick start with the shipped compose file (relay + Primal shim):
+
+```bash
+docker compose up --build
+# Relay: ws://localhost:3000   Shim: ws://localhost:8801
+```
+
+`docker-compose.yml` publishes both ports on the host's loopback only (`127.0.0.1:3000`, `127.0.0.1:8801`). The relay has no write auth, so these ports belong behind a reverse proxy (e.g. nginx with TLS, see [docs/deployment.md](docs/deployment.md)) rather than exposed directly. For a public relay, set `WOT_OWNER_PUBKEY` on the relay service -- Web-of-Trust filtering is the recommended spam gate and is off unless it is set.
+
 ```dockerfile
 FROM node:22-slim
 WORKDIR /app
