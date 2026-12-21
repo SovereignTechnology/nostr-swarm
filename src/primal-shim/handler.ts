@@ -94,7 +94,34 @@ export function optionalUnixTime(value: unknown): number | undefined {
 	return Math.floor(value)
 }
 
+/** Unknown verbs are warned about at most once per verb per this window */
+const UNKNOWN_VERB_LOG_INTERVAL_MS = 10 * 60 * 1000
+/** Cap on remembered unknown verbs so a client can't grow the map without bound */
+const UNKNOWN_VERB_LOG_MAX = 256
+const VERB_MAX_LENGTH = 64
+
+/** Client-supplied verb, cut and reduced to [A-Za-z0-9_] before it reaches a NOTICE or log */
+export function sanitizeVerb(verb: string): string {
+	return verb.slice(0, VERB_MAX_LENGTH).replace(/[^A-Za-z0-9_]/g, '')
+}
+
 export class ShimMessageHandler {
+	/** sanitized verb → last time it was logged (insertion order = oldest first) */
+	private readonly unknownVerbLog = new Map<string, number>()
+
+	private warnUnknownVerb(name: string): void {
+		const now = Date.now()
+		const last = this.unknownVerbLog.get(name)
+		if (last !== undefined && now - last < UNKNOWN_VERB_LOG_INTERVAL_MS) return
+		this.unknownVerbLog.delete(name)
+		if (this.unknownVerbLog.size >= UNKNOWN_VERB_LOG_MAX) {
+			const oldest = this.unknownVerbLog.keys().next().value
+			if (oldest !== undefined) this.unknownVerbLog.delete(oldest)
+		}
+		this.unknownVerbLog.set(name, now)
+		logger.warn('Unsupported cache verb', { verb: name })
+	}
+
 	constructor(
 		private readonly services: ShimServices,
 		private readonly verbs: Map<string, VerbHandler>,
@@ -165,7 +192,9 @@ export class ShimMessageHandler {
 
 		const handler = this.verbs.get(verb)
 		if (!handler) {
-			logger.debug('Unknown cache verb', { verb })
+			const name = sanitizeVerb(verb)
+			this.warnUnknownVerb(name)
+			session.sendNotice(subId, `unsupported: ${name}`)
 			session.sendEose(subId)
 			return
 		}

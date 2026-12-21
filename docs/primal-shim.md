@@ -125,5 +125,7 @@ Two quantitative caveats:
   joiner node that has not been admitted as a writer; the shim surfaces the
   relay's reason as a `NOTICE`. Point the shim at a writable node.
 - **Protocol drift**: the verb surface was mapped against primal-web-app
-  v3.0.101. Unknown verbs degrade to `EOSE` and are logged at debug level
-  (`-v`), so newer clients stay usable while telling you what's missing.
+  v3.0.101. Unknown verbs get a `NOTICE` (`unsupported: <verb>`) followed by
+  `EOSE`, so newer clients stay usable while seeing what's missing. They are
+  also logged at warn level, at most once per verb every 10 minutes (the verb
+  is cut to 64 characters and reduced to `[A-Za-z0-9_]` in both places).
