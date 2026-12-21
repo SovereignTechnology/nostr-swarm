@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type WebSocket from 'ws'
 import {
 	ShimMessageHandler,
@@ -13,6 +13,7 @@ import type { SeenStore } from '../../src/primal-shim/seen.js'
 import { Session } from '../../src/primal-shim/session.js'
 import type { StatsService } from '../../src/primal-shim/stats.js'
 import type { RelayClient } from '../../src/primal-shim/upstream.js'
+import { logger } from '../../src/util/logger.js'
 import type { PrimalShimConfig } from '../../src/util/types.js'
 import { createSignedEvent } from '../helpers.js'
 
@@ -77,11 +78,81 @@ describe('ShimMessageHandler', () => {
 		])
 	})
 
-	it('answers unknown verbs with bare EOSE', async () => {
+	it('answers unmapped verbs with an unsupported NOTICE then EOSE', async () => {
 		const handler = makeHandler({})
 		const { session, sent } = makeSession()
 		await handler.handle(session, cacheReq('sub2', 'no_such_verb', {}))
-		expect(sent).toEqual([['EOSE', 'sub2']])
+		expect(sent).toEqual([
+			['NOTICE', 'sub2', 'unsupported: no_such_verb'],
+			['EOSE', 'sub2'],
+		])
+	})
+
+	it('cuts and cleans hostile verb names before echoing or logging them', async () => {
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+		try {
+			const handler = makeHandler({})
+			const { session, sent } = makeSession()
+			const hostile = `ev\nil<script>"; ${'a'.repeat(100)}`
+			await handler.handle(session, cacheReq('sub7', hostile))
+			// 16 junk-laden chars + 48 'a's survive the 64-char cut; junk is then stripped
+			const expected = `evilscript${'a'.repeat(48)}`
+			expect(sent).toEqual([
+				['NOTICE', 'sub7', `unsupported: ${expected}`],
+				['EOSE', 'sub7'],
+			])
+			expect(warn).toHaveBeenCalledWith('Unsupported cache verb', { verb: expected })
+		} finally {
+			warn.mockRestore()
+		}
+	})
+
+	it('logs a repeated unmapped verb only once', async () => {
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+		try {
+			const handler = makeHandler({})
+			const { session, sent } = makeSession()
+			for (let i = 0; i < 5; i++) {
+				await handler.handle(session, cacheReq(`r${i}`, 'repeat_verb'))
+			}
+			await handler.handle(session, cacheReq('other', 'other_verb'))
+			expect(warn).toHaveBeenCalledTimes(2)
+			expect(warn).toHaveBeenNthCalledWith(1, 'Unsupported cache verb', { verb: 'repeat_verb' })
+			expect(warn).toHaveBeenNthCalledWith(2, 'Unsupported cache verb', { verb: 'other_verb' })
+			// Every request still gets its NOTICE + EOSE
+			expect(sent).toHaveLength(12)
+		} finally {
+			warn.mockRestore()
+		}
+	})
+
+	it('preserves the unknown verb cooldown when the warning log fills up', async () => {
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+		const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+		try {
+			const handler = makeHandler({})
+			const { session, sent } = makeSession()
+			for (let i = 0; i < 257; i++) {
+				await handler.handle(session, cacheReq('sub', `unknown_${i}`))
+			}
+			expect(warn).toHaveBeenCalledWith('Unsupported cache verb', { verb: 'unknown_0' })
+			expect(sent.slice(-2)).toEqual([
+				['NOTICE', 'sub', 'unsupported: unknown_256'],
+				['EOSE', 'sub'],
+			])
+
+			now.mockReturnValue(10 * 60 * 1000 - 1)
+			await handler.handle(session, cacheReq('sub', 'unknown_0'))
+			expect(warn).toHaveBeenCalledTimes(256)
+
+			now.mockReturnValue(10 * 60 * 1000)
+			await handler.handle(session, cacheReq('sub', 'unknown_256'))
+			expect(warn).toHaveBeenCalledTimes(257)
+			expect(warn).toHaveBeenLastCalledWith('Unsupported cache verb', { verb: 'unknown_256' })
+		} finally {
+			now.mockRestore()
+			warn.mockRestore()
+		}
 	})
 
 	it('answers non-cache REQs with bare EOSE', async () => {
@@ -140,6 +211,28 @@ describe('ShimMessageHandler', () => {
 		release()
 		await inflight
 		expect(sent).toEqual([['EVENT', 'sub5', { kind: 1 }]])
+	})
+
+	it('cancels a pending request when an unsupported verb reuses its subId', async () => {
+		let release: () => void = () => {}
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const handler = makeHandler({
+			slow: async function* () {
+				await gate
+				yield { kind: 1 }
+			},
+		})
+		const { session, sent } = makeSession()
+		const inflight = handler.handle(session, cacheReq('sub', 'slow'))
+		await handler.handle(session, cacheReq('sub', 'no_such_verb'))
+		release()
+		await inflight
+		expect(sent).toEqual([
+			['NOTICE', 'sub', 'unsupported: no_such_verb'],
+			['EOSE', 'sub'],
+		])
 	})
 
 	it('tolerates a third element on CLOSE frames', async () => {
