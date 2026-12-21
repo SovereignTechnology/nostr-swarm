@@ -115,8 +115,9 @@ export class ShimMessageHandler {
 		if (last !== undefined && now - last < UNKNOWN_VERB_LOG_INTERVAL_MS) return
 		this.unknownVerbLog.delete(name)
 		if (this.unknownVerbLog.size >= UNKNOWN_VERB_LOG_MAX) {
-			const oldest = this.unknownVerbLog.keys().next().value
-			if (oldest !== undefined) this.unknownVerbLog.delete(oldest)
+			const oldest = this.unknownVerbLog.entries().next().value
+			if (!oldest || now - oldest[1] < UNKNOWN_VERB_LOG_INTERVAL_MS) return
+			this.unknownVerbLog.delete(oldest[0])
 		}
 		this.unknownVerbLog.set(name, now)
 		logger.warn('Unsupported cache verb', { verb: name })
@@ -192,6 +193,7 @@ export class ShimMessageHandler {
 
 		const handler = this.verbs.get(verb)
 		if (!handler) {
+			session.cancel(subId)
 			const name = sanitizeVerb(verb)
 			this.warnUnknownVerb(name)
 			session.sendNotice(subId, `unsupported: ${name}`)

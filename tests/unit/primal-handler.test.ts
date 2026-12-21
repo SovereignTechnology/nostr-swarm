@@ -126,6 +126,35 @@ describe('ShimMessageHandler', () => {
 		}
 	})
 
+	it('preserves the unknown verb cooldown when the warning log fills up', async () => {
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+		const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+		try {
+			const handler = makeHandler({})
+			const { session, sent } = makeSession()
+			for (let i = 0; i < 257; i++) {
+				await handler.handle(session, cacheReq('sub', `unknown_${i}`))
+			}
+			expect(warn).toHaveBeenCalledWith('Unsupported cache verb', { verb: 'unknown_0' })
+			expect(sent.slice(-2)).toEqual([
+				['NOTICE', 'sub', 'unsupported: unknown_256'],
+				['EOSE', 'sub'],
+			])
+
+			now.mockReturnValue(10 * 60 * 1000 - 1)
+			await handler.handle(session, cacheReq('sub', 'unknown_0'))
+			expect(warn).toHaveBeenCalledTimes(256)
+
+			now.mockReturnValue(10 * 60 * 1000)
+			await handler.handle(session, cacheReq('sub', 'unknown_256'))
+			expect(warn).toHaveBeenCalledTimes(257)
+			expect(warn).toHaveBeenLastCalledWith('Unsupported cache verb', { verb: 'unknown_256' })
+		} finally {
+			now.mockRestore()
+			warn.mockRestore()
+		}
+	})
+
 	it('answers non-cache REQs with bare EOSE', async () => {
 		const handler = makeHandler({})
 		const { session, sent } = makeSession()
@@ -182,6 +211,28 @@ describe('ShimMessageHandler', () => {
 		release()
 		await inflight
 		expect(sent).toEqual([['EVENT', 'sub5', { kind: 1 }]])
+	})
+
+	it('cancels a pending request when an unsupported verb reuses its subId', async () => {
+		let release: () => void = () => {}
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const handler = makeHandler({
+			slow: async function* () {
+				await gate
+				yield { kind: 1 }
+			},
+		})
+		const { session, sent } = makeSession()
+		const inflight = handler.handle(session, cacheReq('sub', 'slow'))
+		await handler.handle(session, cacheReq('sub', 'no_such_verb'))
+		release()
+		await inflight
+		expect(sent).toEqual([
+			['NOTICE', 'sub', 'unsupported: no_such_verb'],
+			['EOSE', 'sub'],
+		])
 	})
 
 	it('tolerates a third element on CLOSE frames', async () => {
