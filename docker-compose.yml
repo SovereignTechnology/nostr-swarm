@@ -7,6 +7,13 @@ name: nostr-swarm
 #   Build + run:   docker compose up --build
 #   Relay:  ws://localhost:3000   Shim: ws://localhost:8801
 #
+# Ports are published on the HOST's loopback (127.0.0.1) only: the relay has
+# no write auth, so these ports belong behind a reverse proxy (nginx+TLS, see
+# deploy/nginx) -- never expose them directly. Inside the container the
+# services still listen on 0.0.0.0 so the published ports keep working.
+# WOT_OWNER_PUBKEY initializes a Web of Trust graph and policy, but does not
+# filter inbound EVENT writes on the relay path, even in light-client mode.
+#
 # To join an existing base instead of founding a new one, set BOOTSTRAP_KEY on
 # the relay service to the founder's nsw1... invite (see README multi-writer).
 
@@ -24,7 +31,7 @@ services:
       SWARM_TOPIC: nostr
       # BOOTSTRAP_KEY: "nsw1..."   # uncomment to JOIN a base instead of founding one
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"   # loopback only -- put a reverse proxy in front
     volumes:
       - relay-data:/data
     networks:
@@ -52,7 +59,7 @@ services:
       # nginx+TLS this becomes wss://relay.example.com (see deploy/nginx).
       SHIM_PUBLIC_RELAY_URL: ws://localhost:3000
     ports:
-      - "8801:8801"
+      - "127.0.0.1:8801:8801"   # loopback only -- put a reverse proxy in front
     depends_on:
       relay:
         condition: service_healthy

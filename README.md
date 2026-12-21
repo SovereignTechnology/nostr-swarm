@@ -98,9 +98,9 @@ To merge two relays that were *both* founded independently (each owning its own 
                             from non-admitted invite-holders (opt-in; off)
     --relay-name <name>     Relay name for NIP-11
     --relay-contact <addr>  Admin contact for NIP-11
-    --wot-pubkey <hex>      Owner pubkey for Web of Trust filtering
+    --wot-pubkey <hex>      Owner pubkey for the Web of Trust graph and policy
     --wot-depth <number>    Max WoT hops (default: 3)
-    --light-client          Enable light client mode (WoT filtering)
+    --light-client          Enable light client mode (requires WoT owner pubkey)
     --no-discovery          Disable discovery tier for unknown pubkeys
     --discovery-ttl <secs>  TTL for discovery events (default: 7200)
     --discovery-max-events <n>  Max events per unknown pubkey (default: 5)
@@ -134,7 +134,7 @@ All config can also be set via environment variables. Note: environment variable
 | `MAX_FILTERS` | Max filters per REQ | `10` |
 | `EVENT_RATE` | Events per second limit | `10` |
 | `REQ_RATE` | REQs per second limit | `20` |
-| `WOT_OWNER_PUBKEY` | Owner pubkey for WoT (enables filtering) | |
+| `WOT_OWNER_PUBKEY` | Owner pubkey for the WoT graph and policy | |
 | `WOT_MAX_DEPTH` | Trust graph max hops | `3` |
 | `WOT_REFRESH_MS` | WoT graph refresh interval (ms) | `300000` |
 | `WOT_DISCOVERY` | Enable discovery tier for unknown pubkeys | `true` |
@@ -144,7 +144,13 @@ All config can also be set via environment variables. Note: environment variable
 | `LIGHT_MAX_STORAGE` | Max storage target (bytes); enforced on a writable (founder) light client | `524288000` |
 | `LIGHT_PRUNE_MS` | Pruning interval (ms) | `600000` |
 
-Note: light-client pruning enforces `LIGHT_MAX_STORAGE` by evicting the oldest events (profiles/contact/mute lists exempt) via founder-authored `prune_delete` consensus ops, so the view stays convergent. It therefore only runs on a **writable (founder/personal-relay) base** — a read-only replica cannot soundly mutate the shared, autobase-materialized view, so there it stays a no-op and storage is bounded only by WoT ingest filtering.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4ac15af8fe57ec6d5184254b4f65e5dce7b318241dcce06d53458b5dc1100bfa -->
+
+Light-client pruning enforces `LIGHT_MAX_STORAGE` by evicting the oldest events (profiles/contact/mute lists exempt) via founder-authored `prune_delete` consensus ops. It runs only on a writable founder base; on a read-only replica it is a no-op. WoT filtering applies to events passed directly to `LightStore`, not to relay WebSocket writes.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Deployment
 
@@ -205,6 +211,21 @@ make
 Your Start9 node becomes an always-on relay peer with Tor and LAN access. To join another relay's base, paste its `nsw1…` invite into the **Bootstrap Key (Invite)** config field; your node's own invite and writer key are shown in the service properties for sharing. Writer admission is done by pasting a joiner's writer key into **Admit Writers** (saving config restarts the service, which performs the admission).
 
 ### Docker
+
+Quick start with the shipped compose file (relay + Primal shim):
+
+```bash
+docker compose up --build
+# Relay: ws://localhost:3000   Shim: ws://localhost:8801
+```
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e99845fb5331f9e2cf96d3b4680cd5883e7c3def94f9febf0856a26b1c76924e -->
+
+`docker-compose.yml` publishes both ports on the host's loopback only (`127.0.0.1:3000`, `127.0.0.1:8801`). The relay has no write auth, so these ports belong behind a reverse proxy (e.g. nginx with TLS, see [docs/deployment.md](docs/deployment.md)) rather than exposed directly. Setting `WOT_OWNER_PUBKEY` initializes a Web of Trust graph and policy, but does not filter inbound `EVENT` writes on the relay path, even in light-client mode.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```dockerfile
 FROM node:22-slim
@@ -301,24 +322,27 @@ Nostr clients (WebSocket)
 
 ## Web of Trust
 
-Enable WoT filtering to keep your relay focused on socially relevant content:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0b04a92a786464d116cfe11f145104faf604caf2a2ca3a9d17d4b01e9d1aa90b -->
+
+Set the owner pubkey to initialize the Web of Trust graph and policy:
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```bash
 nostr-swarm --wot-pubkey <your-64-char-hex-pubkey>
 ```
 
-The relay builds a trust graph from follow lists (kind 3) and mute lists (kind 10000), then filters events by social distance:
+<!-- coderabbit-ai-generated:v1 -->
 
-| Degree | Who | Kept for |
-|--------|-----|----------|
-| 0 | You | Forever |
-| 1 | Direct follows | Forever |
-| 2 | Follows-of-follows | 7 days |
-| 3 | Third degree | 1 day |
-| -- | Unknown (discovery) | 2 hours (cap: 5 events) |
-| -- | Muted | Rejected |
+<!-- coderabbit-ai-generated-section:v1:9196fd80c2372d64d55d9cf277949b9a24240f84936643c71aa22f6b3bc3bfb5 -->
 
-See [Web of Trust](docs/web-of-trust.md) for full details on scoring, muting, discovery, and customization.
+The graph uses stored follow lists (kind 3) and mute lists (kind 10000). With `LIGHT_CLIENT=true`, `LightStore` uses the policy when events are passed directly to it, and can prune to a storage budget on a writable founder base. The relay WebSocket handler uses `EventStore` directly, so inbound `EVENT` writes do not pass through that policy in either mode. Policy TTLs are not enforced by the relay.
+
+See [Web of Trust](docs/web-of-trust.md) for graph and policy configuration; its descriptions of relay write filtering do not reflect the current relay path.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Key Management with keytr
 
