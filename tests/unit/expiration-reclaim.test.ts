@@ -61,6 +61,28 @@ describe('NIP-40 expiration reclaim', () => {
 		expect(await store.listExpired(now, 100)).not.toContain(event.id)
 	})
 
+	it('does not list events whose expiration overflows the 32-bit index key', async () => {
+		const store = await founderStore()
+		const now = Math.floor(Date.now() / 1000)
+		// Indexed under 9999999999 >>> 0 = 1410065407 (2014), ahead of `expired`.
+		const { event: overflow } = createSignedEvent({
+			content: 'expires in 2286',
+			tags: [['expiration', '9999999999']],
+		})
+		const { event: expired } = createSignedEvent({
+			content: 'expired',
+			tags: [['expiration', String(now - 3600)]],
+		})
+		await store.putEvent(overflow)
+		await store.putEvent(expired)
+		await waitStored(store, overflow.id)
+		await waitStored(store, expired.id)
+
+		expect(await store.listExpired(now, 100)).not.toContain(overflow.id)
+		// The skipped id does not use up the limit.
+		expect(await store.listExpired(now, 1)).toEqual([expired.id])
+	})
+
 	it('refuses to reclaim an event that never declared an expiration (no censorship)', async () => {
 		const store = await founderStore()
 		const { event } = createSignedEvent({ content: 'permanent, no expiration tag' })
