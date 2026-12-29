@@ -232,14 +232,22 @@ export class EventStore extends EventEmitter {
 	/**
 	 * Event ids whose declared NIP-40 expiration is at or before `now` (unix
 	 * seconds), up to `limit`. The expiration sub is keyed by expiry ascending,
-	 * so this is a cheap range scan from the oldest expiry.
+	 * so this is a range scan from the oldest expiry. Keys hold only 32 bits of
+	 * the expiry, so larger values wrap into the past: each candidate is checked
+	 * against its event's real expiration, and skipped ids don't count to `limit`.
 	 */
 	async listExpired(now: number, limit: number): Promise<string[]> {
 		// expiration key = hex(expiry)!id (see expirationKey); upper bound at now.
 		const bound = `${(now >>> 0).toString(16).padStart(8, '0')}~`
+		const subs = this.indexes
 		const ids: string[] = []
-		for await (const entry of this.indexes.expiration.createReadStream({ lte: bound })) {
-			ids.push(entry.value as string)
+		for await (const entry of subs.expiration.createReadStream({ lte: bound })) {
+			const id = entry.value as string
+			const stored = await subs.events.get(eventKey(id))
+			if (!stored) continue
+			const expiry = getExpiration(stored.value as NostrEvent)
+			if (expiry === null || expiry > now) continue
+			ids.push(id)
 			if (ids.length >= limit) break
 		}
 		return ids
