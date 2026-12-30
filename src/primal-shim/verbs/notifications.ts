@@ -253,11 +253,14 @@ export const notificationCounts: LiveVerbHandler = async (payload, ctx, session,
 
 	let lastPushed = ''
 	let computing = false
+	let closed = false
 	const push = async () => {
+		if (closed) return
 		if (computing) return
 		computing = true
 		try {
 			const counts = await badgeCounts(pubkey, ctx)
+			if (closed) return
 			const encoded = JSON.stringify(counts)
 			if (encoded !== lastPushed) {
 				lastPushed = encoded
@@ -278,6 +281,7 @@ export const notificationCounts: LiveVerbHandler = async (payload, ctx, session,
 	const timer = setInterval(() => void push(), 15_000)
 	timer.unref()
 	const registered = session.registerLiveSub(subId, () => {
+		closed = true
 		clearInterval(timer)
 		unsubscribe()
 	})

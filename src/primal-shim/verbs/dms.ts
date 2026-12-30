@@ -171,11 +171,14 @@ export const directmsgCount: LiveVerbHandler = async (payload, ctx, session, sub
 
 	let last = -1
 	let computing = false
+	let closed = false
 	const push = async () => {
+		if (closed) return
 		if (computing) return
 		computing = true
 		try {
 			const total = await totalUnread(user, ctx)
+			if (closed) return
 			if (total !== last) {
 				last = total
 				session.sendEvent(subId, encodeDirectMsgCount(total))
@@ -195,6 +198,7 @@ export const directmsgCount: LiveVerbHandler = async (payload, ctx, session, sub
 	const timer = setInterval(() => void push(), 15_000)
 	timer.unref()
 	const registered = session.registerLiveSub(subId, () => {
+		closed = true
 		clearInterval(timer)
 		unsubscribe()
 	})
